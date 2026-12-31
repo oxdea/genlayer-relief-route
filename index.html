@@ -12,8 +12,8 @@ pre{white-space:pre-wrap;word-break:break-word;background:#070d18;border-radius:
 <span class="pill">GenLayer studionet · Intelligent Contract</span>
 <h1>🧭 ReliefRoute</h1>
 <p class="sub">Transparent humanitarian aid triage. An organizer stores campaign criteria on-chain; GenLayer validators assess each household request against those exact criteria and record the priority, aid package, rationale and next step.</p>
-<p>Contract: <code id="addr">not deployed yet</code> · <span id="counts">loading counts…</span> · <a href="https://github.com/oxdea/genlayer-relief-route">GitHub</a></p>
-<button id="connect">Connect wallet</button> <button class="alt" id="deploy">Deploy contract to studionet</button>
+<p>Contract: <code id="addr">not deployed yet</code> · <span id="counts"></span> · <a href="https://github.com/oxdea/genlayer-relief-route">GitHub</a></p>
+<button id="testacct">Use funded test account</button> <button class="alt" id="connect">Connect wallet</button> <button class="alt" id="deploy">Deploy contract to studionet</button>
 <div class="grid">
 <section class="card"><h2>1 · Create campaign</h2>
 <label>Campaign name</label><input id="cname" value="Flood Relief — East Java">
@@ -30,7 +30,7 @@ pre{white-space:pre-wrap;word-break:break-word;background:#070d18;border-radius:
 </div>
 <section class="card" style="margin-top:18px"><h2>Result / on-chain record</h2>
 <label>Look up request ID</label><input id="lookup" value="0"><button class="alt" id="load">Load request</button>
-<pre id="out">Connect a wallet to write, or load an existing request without a wallet. Expected: an urgent/high/medium/low/ineligible priority with rationale stored on-chain.</pre></section>
+<pre id="out">Click “Use funded test account”, create the sample campaign, then submit the sample request. Expected: an urgent/high/medium/low/ineligible priority with rationale stored on-chain. Loading a request needs no wallet.</pre></section>
 </main>
 <script type="module">
 import { createClient, createAccount } from "https://esm.sh/genlayer-js@2.2.0";
@@ -40,42 +40,54 @@ let CONTRACT = localStorage.getItem("reliefRouteContract") || "";
 const RAW = "https://raw.githubusercontent.com/oxdea/genlayer-relief-route/main/contracts/relief_route.py";
 const $ = id => document.getElementById(id);
 const out = m => { $("out").textContent = typeof m === "string" ? m : JSON.stringify(m, (k,v)=>typeof v==="bigint"?String(v):v, 2); };
-let account = null;
+let account = null, genAcct = null;
+const savedPk = localStorage.getItem("reliefRoutePk");
+if(savedPk){ try{ genAcct = createAccount(savedPk); }catch(e){} }
 const readClient = () => createClient({ chain: studionet });
-const writeClient = () => createClient({ chain: studionet, account, provider: window.ethereum });
-function showAddr(){ $("addr").textContent = CONTRACT || "not deployed yet — use Deploy"; }
+const writeClient = () => genAcct ? createClient({ chain: studionet, account: genAcct }) : createClient({ chain: studionet, account, provider: window.ethereum });
 async function refresh(){
-  showAddr(); if(!CONTRACT){ $("counts").textContent = ""; return; }
+  $("addr").textContent = CONTRACT || "not deployed yet — use Deploy";
+  if(!CONTRACT) return;
   try{ const r = await readClient().readContract({ address: CONTRACT, functionName: "get_counts", args: [] });
     $("counts").textContent = "on-chain counts: " + r; }catch(e){ $("counts").textContent = "counts unavailable: " + e.message; }
 }
+async function ensureTestAccount(){
+  if(!genAcct){ genAcct = createAccount(); localStorage.setItem("reliefRoutePk", genAcct.privateKey); }
+  const client = createClient({ chain: studionet, account: genAcct });
+  try{ await client.fundAccount({ address: genAcct.address, amount: 1000000000000000000n }); }catch(e){}
+  $("testacct").textContent = "Test account " + genAcct.address.slice(0,6) + "…" + genAcct.address.slice(-4);
+  return genAcct;
+}
 async function send(functionName, args){
   if(!CONTRACT) throw new Error("Deploy the contract first.");
-  if(!account) throw new Error("Connect wallet first.");
-  const client = writeClient();
-  let fees; try{ fees = await client.estimateTransactionFees({ type: "write", contractAddress: CONTRACT, functionName, args }); }catch(e){}
-  const hash = await client.writeContract({ address: CONTRACT, functionName, args, value: 0n, ...(fees ? { fees } : {}) });
+  if(!genAcct && !account) await ensureTestAccount();
+  const client = writeClient(); let fees;
+  try{ fees = await client.estimateTransactionFeesForWrite({ contractAddress: CONTRACT, functionName, args }); }
+  catch(e){ fees = await client.estimateTransactionFees({ type: "write", contractAddress: CONTRACT, functionName, args }); }
+  const hash = await client.writeContract({ address: CONTRACT, functionName, args, value: 0n, fees });
   out("Transaction sent: " + hash + "\nWaiting for validator consensus (ACCEPTED)…");
   const receipt = await client.waitForTransactionReceipt({ hash, status: TransactionStatus.ACCEPTED, interval: 5000, retries: 60 });
   out({ hash, status: receipt.statusName || receipt.status, result: receipt.data?.result ?? receipt });
   await refresh(); return receipt;
 }
+$("testacct").onclick = async () => { try{ const a = await ensureTestAccount(); out("Funded studionet test account ready: " + a.address); }catch(e){ out("Error: " + e.message); } };
 $("connect").onclick = async () => { try{
-  if(!window.ethereum) throw new Error("No injected wallet found. Install MetaMask or use Deploy with a generated studionet account.");
-  const accs = await window.ethereum.request({ method: "eth_requestAccounts" }); account = accs[0];
+  if(!window.ethereum) throw new Error("No injected wallet found — use the funded test account instead.");
+  const accs = await window.ethereum.request({ method: "eth_requestAccounts" }); account = accs[0]; genAcct = null;
   $("connect").textContent = "Connected " + account.slice(0,6) + "…" + account.slice(-4); out("Wallet connected: " + account);
 }catch(e){ out("Error: " + e.message); } };
 $("deploy").onclick = async () => { try{
-  const acct = createAccount(); const client = createClient({ chain: studionet, account: acct });
-  out("Generated studionet account: " + acct.address + "\nClient methods: " + Object.keys(client).join(", "));
-  if(client.fundAccount){ try{ await client.fundAccount({ address: acct.address, amount: 1000000000000000000n }); out("Funded " + acct.address); }catch(e){ out("fundAccount note: " + e.message); } }
+  const acct = await ensureTestAccount(); const client = createClient({ chain: studionet, account: acct });
   const code = await (await fetch(RAW)).text();
-  const hash = await client.deployContract({ code, args: [] });
+  let fees; try{ fees = await client.estimateTransactionFeesForDeploy({ code, args: [] }); }
+  catch(e){ fees = await client.estimateTransactionFees({ type: "deploy", code, args: [] }); }
+  out("Deploying from " + acct.address + " with estimated fees…");
+  const hash = await client.deployContract({ code, args: [], fees });
   out("Deploy tx: " + hash + "\nWaiting for ACCEPTED…");
   const receipt = await client.waitForTransactionReceipt({ hash, status: TransactionStatus.ACCEPTED, interval: 5000, retries: 60 });
   const addr = receipt.data?.contract_address || receipt.contractAddress || receipt.data?.contractAddress;
   if(addr){ CONTRACT = addr; localStorage.setItem("reliefRouteContract", addr); }
-  out({ deployTx: hash, contractAddress: addr, receipt }); await refresh();
+  out({ deployTx: hash, contractAddress: addr, status: receipt.statusName || receipt.status }); await refresh();
 }catch(e){ out("Deploy error: " + (e.message || e)); } };
 $("create").onclick = async () => { try{ await send("create_campaign", [$("cname").value, $("cregion").value, $("ccriteria").value, $("caid").value]); }catch(e){ out("Error: " + e.message); } };
 $("submit").onclick = async () => { try{ await send("submit_request", [$("rcampaign").value, $("rhouse").value, $("rneed").value, $("revidence").value]); }catch(e){ out("Error: " + e.message); } };
