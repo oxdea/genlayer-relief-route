@@ -36,7 +36,7 @@ pre{white-space:pre-wrap;word-break:break-word;background:#070d18;border-radius:
 import { createClient, createAccount } from "https://esm.sh/genlayer-js@2.2.0";
 import { studionet } from "https://esm.sh/genlayer-js@2.2.0/chains";
 import { TransactionStatus } from "https://esm.sh/genlayer-js@2.2.0/types";
-let CONTRACT = localStorage.getItem("reliefRouteContract") || "";
+let CONTRACT = "0x301adc0ecCd5B98950F27EB19d43439132144c53";
 const RAW = "https://raw.githubusercontent.com/oxdea/genlayer-relief-route/main/contracts/relief_route.py";
 const $ = id => document.getElementById(id);
 const out = m => { $("out").textContent = typeof m === "string" ? m : JSON.stringify(m, (k,v)=>typeof v==="bigint"?String(v):v, 2); };
