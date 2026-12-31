@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ReliefRoute — GenLayer aid triage</title>
+<style>
+body{font-family:Inter,system-ui,sans-serif;margin:0;background:#0b1220;color:#e8eefc}main{max-width:1080px;margin:auto;padding:36px 20px 70px}
+h1{font-size:52px;margin:8px 0}.sub{color:#aebbd6;font-size:18px;line-height:1.55}.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:24px}@media(max-width:800px){.grid{grid-template-columns:1fr}h1{font-size:38px}}
+.card{background:#121c31;border:1px solid #26365c;border-radius:18px;padding:22px}label{display:block;font-size:13px;color:#aebbd6;margin:14px 0 6px}
+input,textarea{width:100%;box-sizing:border-box;background:#0b1220;color:#fff;border:1px solid #344a77;border-radius:10px;padding:11px;font:inherit}
+button{background:#37d99a;color:#04150d;border:0;border-radius:11px;padding:12px 18px;font-weight:800;cursor:pointer;margin-top:16px}button.alt{background:#24365e;color:#dbe7ff}
+pre{white-space:pre-wrap;word-break:break-word;background:#070d18;border-radius:12px;padding:16px;min-height:80px;color:#b9f5d8}.pill{display:inline-block;background:#173b2c;color:#5eeab3;padding:5px 10px;border-radius:99px;font-size:13px}a{color:#7cc4ff}
+</style></head><body><main>
+<span class="pill">GenLayer studionet · Intelligent Contract</span>
+<h1>🧭 ReliefRoute</h1>
+<p class="sub">Transparent humanitarian aid triage. An organizer stores campaign criteria on-chain; GenLayer validators assess each household request against those exact criteria and record the priority, aid package, rationale and next step.</p>
+<p>Contract: <code id="addr">not deployed yet</code> · <span id="counts">loading counts…</span> · <a href="https://github.com/oxdea/genlayer-relief-route">GitHub</a></p>
+<button id="connect">Connect wallet</button> <button class="alt" id="deploy">Deploy contract to studionet</button>
+<div class="grid">
+<section class="card"><h2>1 · Create campaign</h2>
+<label>Campaign name</label><input id="cname" value="Flood Relief — East Java">
+<label>Region</label><input id="cregion" value="East Java, Indonesia">
+<label>Eligibility criteria</label><textarea id="ccriteria" rows="5">Households in East Java displaced by flooding in the last 30 days, or without safe drinking water, food, shelter or essential medicine. Priority rises with children under five, elderly or disabled members, and loss of home.</textarea>
+<label>Aid types (comma separated)</label><input id="caid" value="emergency shelter kit, food parcel, clean water kit, medicine voucher, cash grant">
+<button id="create">Create campaign on-chain</button></section>
+<section class="card"><h2>2 · Submit aid request</h2>
+<label>Campaign ID</label><input id="rcampaign" value="0">
+<label>Household</label><input id="rhouse" value="Family of five in Sidoarjo, including a toddler and an elderly grandmother">
+<label>Need</label><textarea id="rneed" rows="5">Our home in Sidoarjo, East Java was flooded nine days ago and is still uninhabitable. We are sleeping in a community hall, have no clean drinking water, food for one day, and grandmother has run out of blood-pressure medicine.</textarea>
+<label>Evidence URL (optional, https)</label><input id="revidence" placeholder="https://…">
+<button id="submit">Assess request with validators</button></section>
+</div>
+<section class="card" style="margin-top:18px"><h2>Result / on-chain record</h2>
+<label>Look up request ID</label><input id="lookup" value="0"><button class="alt" id="load">Load request</button>
+<pre id="out">Connect a wallet to write, or load an existing request without a wallet. Expected: an urgent/high/medium/low/ineligible priority with rationale stored on-chain.</pre></section>
+</main>
+<script type="module">
+import { createClient, createAccount } from "https://esm.sh/genlayer-js@2.2.0";
+import { studionet } from "https://esm.sh/genlayer-js@2.2.0/chains";
+import { TransactionStatus } from "https://esm.sh/genlayer-js@2.2.0/types";
+let CONTRACT = localStorage.getItem("reliefRouteContract") || "";
+const RAW = "https://raw.githubusercontent.com/oxdea/genlayer-relief-route/main/contracts/relief_route.py";
+const $ = id => document.getElementById(id);
+const out = m => { $("out").textContent = typeof m === "string" ? m : JSON.stringify(m, (k,v)=>typeof v==="bigint"?String(v):v, 2); };
+let account = null;
+const readClient = () => createClient({ chain: studionet });
+const writeClient = () => createClient({ chain: studionet, account, provider: window.ethereum });
+function showAddr(){ $("addr").textContent = CONTRACT || "not deployed yet — use Deploy"; }
+async function refresh(){
+  showAddr(); if(!CONTRACT){ $("counts").textContent = ""; return; }
+  try{ const r = await readClient().readContract({ address: CONTRACT, functionName: "get_counts", args: [] });
+    $("counts").textContent = "on-chain counts: " + r; }catch(e){ $("counts").textContent = "counts unavailable: " + e.message; }
+}
+async function send(functionName, args){
+  if(!CONTRACT) throw new Error("Deploy the contract first.");
+  if(!account) throw new Error("Connect wallet first.");
+  const client = writeClient();
+  let fees; try{ fees = await client.estimateTransactionFees({ type: "write", contractAddress: CONTRACT, functionName, args }); }catch(e){}
+  const hash = await client.writeContract({ address: CONTRACT, functionName, args, value: 0n, ...(fees ? { fees } : {}) });
+  out("Transaction sent: " + hash + "\nWaiting for validator consensus (ACCEPTED)…");
+  const receipt = await client.waitForTransactionReceipt({ hash, status: TransactionStatus.ACCEPTED, interval: 5000, retries: 60 });
+  out({ hash, status: receipt.statusName || receipt.status, result: receipt.data?.result ?? receipt });
+  await refresh(); return receipt;
+}
+$("connect").onclick = async () => { try{
+  if(!window.ethereum) throw new Error("No injected wallet found. Install MetaMask or use Deploy with a generated studionet account.");
+  const accs = await window.ethereum.request({ method: "eth_requestAccounts" }); account = accs[0];
+  $("connect").textContent = "Connected " + account.slice(0,6) + "…" + account.slice(-4); out("Wallet connected: " + account);
+}catch(e){ out("Error: " + e.message); } };
+$("deploy").onclick = async () => { try{
+  const acct = createAccount(); const client = createClient({ chain: studionet, account: acct });
+  out("Generated studionet account: " + acct.address + "\nClient methods: " + Object.keys(client).join(", "));
+  if(client.fundAccount){ try{ await client.fundAccount({ address: acct.address, amount: 1000000000000000000n }); out("Funded " + acct.address); }catch(e){ out("fundAccount note: " + e.message); } }
+  const code = await (await fetch(RAW)).text();
+  const hash = await client.deployContract({ code, args: [] });
+  out("Deploy tx: " + hash + "\nWaiting for ACCEPTED…");
+  const receipt = await client.waitForTransactionReceipt({ hash, status: TransactionStatus.ACCEPTED, interval: 5000, retries: 60 });
+  const addr = receipt.data?.contract_address || receipt.contractAddress || receipt.data?.contractAddress;
+  if(addr){ CONTRACT = addr; localStorage.setItem("reliefRouteContract", addr); }
+  out({ deployTx: hash, contractAddress: addr, receipt }); await refresh();
+}catch(e){ out("Deploy error: " + (e.message || e)); } };
+$("create").onclick = async () => { try{ await send("create_campaign", [$("cname").value, $("cregion").value, $("ccriteria").value, $("caid").value]); }catch(e){ out("Error: " + e.message); } };
+$("submit").onclick = async () => { try{ await send("submit_request", [$("rcampaign").value, $("rhouse").value, $("rneed").value, $("revidence").value]); }catch(e){ out("Error: " + e.message); } };
+$("load").onclick = async () => { try{
+  const r = await readClient().readContract({ address: CONTRACT, functionName: "get_request", args: [$("lookup").value] });
+  out(JSON.parse(r));
+}catch(e){ out("Error: " + e.message); } };
+refresh();
+</script></body></html>
